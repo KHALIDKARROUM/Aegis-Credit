@@ -325,14 +325,16 @@ class Migration(migrations.Migration):
             name='request_digest',
             field=models.CharField(blank=True, max_length=64),
         ),
-        migrations.RunPython(
-            protect_existing_references,
-            reverse_code=restore_plaintext_references,
-        ),
+        # Ciphertext exceeds the legacy varchar(80) limit, even for empty input.
+        # Widen first; reversing then restores plaintext before narrowing.
         migrations.AlterField(
             model_name='assessmentcase',
             name='applicant_reference',
             field=app.fields.EncryptedTextField(blank=True),
+        ),
+        migrations.RunPython(
+            protect_existing_references,
+            reverse_code=restore_plaintext_references,
         ),
         migrations.AlterField(
             model_name='assessmentcase',

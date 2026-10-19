@@ -300,20 +300,30 @@ class HistoricalEncryptionMigrationTests(TransactionTestCase):
         target = [('app', '0004_assessmentcase_legal_hold')]
         MigrationExecutor(connection).migrate(target)
         apps = MigrationExecutor(connection).loader.project_state(target).apps
-        case = apps.get_model('app', 'AssessmentCase').objects.create(applicant_reference='HISTORICAL',
+        reference = 'LEGACY-' + 'X' * 73  # Fill the legacy varchar(80) column.
+        case = apps.get_model('app', 'AssessmentCase').objects.create(applicant_reference=reference,
             application_data={'person_income':65000}, explanation_rows=[{'factor':'income'}], warnings=['verify'],
             reviewer_notes='legacy note', override_reason='', probability=.2, threshold=.3,
             risk_category='Low', screening_result='review', recommendation='review', model_version='old')
         batch = apps.get_model('app', 'BatchAssessment').objects.create(file_name='old.csv', results=[{'row':2}])
         MigrationExecutor(connection).migrate(leaves)
         upgraded = AssessmentCase.objects.get(id=case.id)
+        self.assertEqual(upgraded.applicant_reference, reference)
+        self.assertEqual(upgraded.applicant_reference_digest, services.reference_digest(reference))
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT applicant_reference FROM app_assessmentcase')
+            ciphertext = cursor.fetchone()[0]
+        self.assertNotEqual(ciphertext, reference)
+        self.assertGreater(len(ciphertext), 80)
         self.assertEqual(upgraded.application_data, {'person_income':65000})
         self.assertEqual(upgraded.reviewer_notes, 'legacy note')
         self.assertEqual(BatchAssessment.objects.get(id=batch.id).results, [{'row':2}])
         MigrationExecutor(connection).migrate(target)
         restored = apps.get_model('app', 'AssessmentCase').objects.get(id=case.id)
+        self.assertEqual(restored.applicant_reference, reference)
         self.assertEqual(restored.application_data, {'person_income':65000})
         self.assertEqual(restored.reviewer_notes, 'legacy note')
+        self.assertEqual(apps.get_model('app', 'BatchAssessment').objects.get(id=batch.id).results, [{'row':2}])
 
 
 class ScenarioConcurrencyRegressionTests(TransactionTestCase):

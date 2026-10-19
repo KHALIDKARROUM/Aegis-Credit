@@ -4,6 +4,7 @@
 
 - prevent batch retries and stale workers from restoring erased applicant data;
 - repair encryption upgrades for populated databases and add outcome integrity guards;
+- expand the legacy reference column before encryption, and restore plaintext before rollback narrowing;
 - preserve CSV/Excel references, bound Excel parsing, and retain partial batch exports;
 - serve saved API replays during model outages and align OpenAPI response schemas;
 - use the deployed model identity and verified artifact digest consistently;
