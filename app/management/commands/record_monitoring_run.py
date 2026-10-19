@@ -6,6 +6,7 @@ from pathlib import Path
 import pandas as pd
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
+from django.utils import timezone
 
 from app import services
 from app.models import CaseOutcome, MonitoringRun
@@ -63,6 +64,8 @@ class Command(BaseCommand):
             raise CommandError("Window and as-of dates must use YYYY-MM-DD.") from exc
         if not window_start <= window_end <= as_of:
             raise CommandError("Dates must satisfy window-start <= window-end <= as-of.")
+        if as_of > timezone.localdate():
+            raise CommandError("Monitoring as-of dates cannot be in the future.")
 
         alerts = frame[frame["status"].astype(str).str.lower().eq("drift")][
             ["feature", "status", "drift_score"]

@@ -90,6 +90,15 @@ jobs:
       - name: Run Django checks
         run: python manage.py check
 
+      - name: Verify Compose database startup and persistence
+        run: |
+          trap 'docker compose --project-name aegis-ci-smoke down --volumes' EXIT
+          docker compose --project-name aegis-ci-smoke up --detach --wait database
+          docker compose --project-name aegis-ci-smoke exec -T database psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -c 'CREATE TABLE persistence_probe (value integer); INSERT INTO persistence_probe VALUES (42);'
+          docker compose --project-name aegis-ci-smoke rm --stop --force database
+          docker compose --project-name aegis-ci-smoke up --detach --wait database
+          test "$(docker compose --project-name aegis-ci-smoke exec -T database psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc 'SELECT value FROM persistence_probe')" = 42
+
       - name: Apply migrations and bootstrap roles
         run: |
           python manage.py migrate --no-input

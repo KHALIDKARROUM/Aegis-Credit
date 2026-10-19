@@ -1,0 +1,360 @@
+REMEDIATION UPDATE — 19 OCTOBER 2026
+
+Code fixes have been implemented for findings 01–20 below:
+
+01: retained sources sanitized, redacted rows excluded from retry, stale workers fenced.
+02: populated encryption migration repaired, including reverse conversion.
+03: PostgreSQL 18 volume corrected; CI now verifies startup and persistence.
+04: outcome validation shared by web/import paths, with database constraints.
+05: CSV/Excel references preserved as text; Excel parsing bounded by row limit.
+06: cancellation/failure summaries and partial exports retain completed results.
+07: saved API replays no longer depend on loading the current model.
+08–09: displayed champion and newly recorded artifact identifiers use verified metadata.
+10–11: currency instructions and login destinations follow deployment/role settings.
+12: observation-window age is included in freshness checks and provenance display.
+13–14: invalid encoding returns 400; schemas accept the actual API payloads.
+15–16: infeasible capacity is explicit; scenario versions are allocated under a stable lock.
+17–18: stale notebook outputs cleared, current results generated, clean flag enforced.
+19–20: legal monitoring controls hidden and model-version choices deduplicated.
+
+Verification after fixes:
+- Full suite: 136 discovered, 134 passed, 2 PostgreSQL-only concurrency tests skipped
+  on local SQLite. Those tests are configured to run against PostgreSQL in CI.
+- Django checks, compilation, migration drift and dependency consistency: passed.
+- Every notebook code cell executed successfully against the current demo artifacts.
+- Local database migration 0012 applied successfully. Existing case, audit, outcome
+  and batch record counts were unchanged. Local readiness endpoint returned 200.
+- Monitoring and external-validation CLI smoke checks use the unsigned demo flag
+  only for the checked-in demonstration artifact; output is under ignored tmp/.
+- Docker live startup was not run locally: the Docker engine is unavailable.
+  The new CI startup/persistence check has not been executed in this local review.
+
+Existing artifact identifiers or references whose original meaning was lost are
+not fabricated or automatically rewritten. Historical reconciliation needs the
+authoritative original source. The documented synthetic-data and organizational
+approval limitations remain applicable.
+
+Maintained regression coverage is in app/test_audit_regressions.py and
+tests/test_ml_pipeline.py. The original audit and reproduction notes below are
+a historical record of pre-fix behavior; use the maintained tests for current
+verification.
+
+--------------------------------------------------------------------------
+
+AEGIS-CREDIT / BANKRISK-COMPASS — ORIGINAL PROJECT AUDIT
+Review date: 19 October 2026
+Reviewed commit: d48021c
+
+ASSESSMENT
+
+The project has useful controls and a passing automated suite, but it has
+deployment blockers, a reproducible failure to erase applicant data permanently,
+and several inconsistencies in workflows and model-governance evidence.
+
+This review records 20 findings: 3 high priority (P1), 13 medium priority (P2),
+and 4 lower priority (P3). Most were reproduced locally; the Docker incompatibility
+was checked against the official image entrypoint, and the scenario-version race
+is a source-level concurrency finding. Findings describe the current code, not
+evidence that an external deployment has been exploited.
+
+No application source, model, dataset, saved keys, or existing case records were
+changed. Review probes use a separate in-memory database and synthetic inputs.
+
+SCOPE AND VERIFICATION
+
+Reviewed: Django settings and routes; authentication and roles; views, forms,
+models, encryption fields and migrations; API and idempotency; batch workers;
+retention, deletion, outcomes, monitoring, backup and key-rotation commands;
+training, feature construction, release verification and evaluation; templates
+and browser scripts; launchers, Docker, Render and CI; documentation, notebook,
+and checked-in model/report metadata.
+
+Results in the existing Python 3.13.15 environment with Django 6.0.8:
+- Django system checks: passed.
+- Migration drift check: passed, no missing model migrations.
+- Full Django test discovery: 112 tests passed.
+- Separate ML test run: 18 tests passed; these are also part of the 112 above.
+- Dependency consistency check: passed.
+- Additional isolated probes reproduced failures that those tests omit.
+
+The existing database was not migrated or edited. Actual Docker startup,
+PostgreSQL concurrency, live hosting, and a real PostgreSQL backup/restore were
+not executed. A full retraining and external penetration test were outside this
+review. Passing dependency consistency is not an online vulnerability scan.
+
+HIGH PRIORITY FINDINGS
+
+01. P1 — Deleted applicant data can return after a batch retry
+Sources: app/management/commands/delete_subject_data.py:50,71,80
+         app/batch_processing.py:69,107
+The deletion command redacts cases and normalized/summary rows but leaves the
+original upload_payload (and legacy input_file) in unfinished or failed batches.
+The worker skips scored/invalid rows, but does not skip redacted rows.
+Reproduction: create a failed batch containing DELETE-ME, confirm deletion,
+then retry. The payload still contains DELETE-ME and a new applicant case is
+created; the redacted row becomes scored again.
+Impact: an apparently successful privacy operation is reversible through an
+ordinary staff workflow. Unprocessed applicant data can also remain in uploads.
+Fix: coordinate deletion with workers, sanitize or remove every retained source
+copy, and make redaction a terminal state that retry cannot reverse. Add a
+deletion-then-retry integration test.
+
+02. P1 — Encryption migration fails for databases containing existing cases
+Sources: app/migrations/0005_encrypt_sensitive_case_data.py:6,28,58
+         app/fields.py:35,63
+The migration changes field definitions to encrypted fields before reading old
+plaintext rows through the ORM. Those reads invoke Fernet decryption on plaintext
+JSON and notes before the conversion function can encrypt them.
+Reproduction: migrate an isolated database to 0004, insert a historical case,
+then migrate to 0005. It raises ValueError: "Encrypted database value cannot be
+authenticated or decrypted." Empty-database installation passes.
+Impact: upgrades with retained applicant cases stop at migration 0005.
+Fix: convert old raw values through an explicit data migration before the new
+decryption behavior is used. Verify upgrades with populated historical tables;
+keep runtime decryption strict.
+
+03. P1 — Docker PostgreSQL 18 volume uses an incompatible location
+Source: docker-compose.yml:46,61
+The database image is postgres:18-alpine, but its named volume is mounted at
+/var/lib/postgresql/data. PostgreSQL 18 images use a versioned directory under
+/var/lib/postgresql. The official current entrypoint explicitly detects the old,
+unused mount and exits with an error even when it is an empty mounted directory.
+Impact: the documented Docker startup path cannot initialize the database with
+the current official image behavior.
+Fix: mount the named volume at /var/lib/postgresql, with a migration plan for any
+existing database. Add an actual container initialization/readiness CI check.
+Official evidence:
+https://raw.githubusercontent.com/docker-library/postgres/master/18/alpine3.23/docker-entrypoint.sh
+See docker_setup_env and docker_error_old_databases.
+
+MEDIUM PRIORITY FINDINGS
+
+04. P2 — Outcome validation accepts negative losses and future mature outcomes
+Sources: app/forms.py:295,321
+         app/models.py:389
+         app/management/commands/import_outcomes.py:84
+The form accepts exposure=-100 and loss=-200. It also accepts a performing
+outcome dated hundreds of days in the future when its as-of date is moved forward.
+There is no shared model-level rule that enforces present-day maturity and
+non-negative financial amounts. The CSV importer independently implements only
+some chronology checks and omits the form's outcome_date <= as_of_date check.
+Impact: invalid immutable outcome records can enter monitoring and realized-loss
+calculations. The web and import paths do not enforce the same contract.
+Fix: centralize chronology, real maturity, and non-negative amount validation;
+reuse it in both entry points and add appropriate database constraints.
+
+05. P2 — Batch parsing changes applicant references
+Source: app/services.py:875
+The CSV/Excel readers infer reference data types and missing-value markers.
+Reproduction: CSV reference 000123 becomes integer 123; reference NA becomes NaN
+and subsequently an empty reference.
+Impact: case reconciliation, exact searches, and subject deletion can operate
+on a different identifier from the one the calling system supplied.
+Fix: preserve applicant_reference as text, including leading zeros and literal
+NA/NULL-like identifiers, while keeping numeric validation for model inputs.
+
+06. P2 — Cancellation loses partial-result summaries and exports
+Sources: app/batch_processing.py:86,214
+         app/views.py:967
+Cancellation during processing returns before _finalize_batch updates counts
+and the results snapshot used for CSV downloads.
+Reproduction: cancel a two-row batch after its first score. One durable scored
+row exists, but valid_rows remains zero and results is an empty list. The
+cancelled page also offers no partial-results download.
+Impact: operators see incorrect totals and cannot reconcile a cancelled upload
+through its normal export workflow.
+Fix: finalize partial counts/results on cancellation and failure, and permit
+downloads of completed rows for cancelled batches.
+
+07. P2 — Idempotent replays depend on the current model being available
+Source: app/scoring_api.py:88,94,114
+Every request loads the current model, validates against its current domain,
+and computes another score before looking up the saved idempotency result.
+Reproduction: first request returns 200; replay the identical request/key while
+model loading raises an integrity error, and it returns 503 despite the stored
+result. Changed category/domain support after a release can also reject replay.
+Impact: a calling loan-origination system may be unable to recover the result
+of a previously successful request after an outage or model change.
+Fix: authenticate, locate the stored scoped request, and validate its normalized
+identity before attempting inference. Preserve the original response contract.
+
+08. P2 — Dashboard and exports identify the wrong deployed model
+Sources: app/services.py:556,1376
+         src/train_model.py:786
+Training chooses the champion by business_cost, then F1 and ROC-AUC; dashboard
+code chooses the highest F1 row independently.
+Reproduction with checked-in artifacts: dashboard best_model is Logistic
+Regression, while bundle.model_name and actual scoring are Gradient Boosting.
+Impact: the overview and summary exports attribute model results incorrectly.
+Fix: use the bundle's selected model identity and select its comparison row;
+label validation and final-test metrics with their respective evaluation source.
+
+09. P2 — Saved cases do not carry the actual immutable model artifact identifier
+Sources: app/workflows.py:27,70
+         app/services.py:185
+         src/train_model.py:928
+model_release_id looks for hash/release keys that the emitted bundle does not
+contain, so it falls back to git_commit. The runtime loader does not attach the
+verified manifest digest. Monitoring runs instead use the model SHA-256.
+Reproduction: a scored case's release ID is 8ed3f90..., while the manifest model
+digest is 9b6fb716.... Builds from the same commit need not have identical bytes.
+Impact: case/outcome grouping and monitoring use different release identities,
+weakening artifact-specific traceability.
+Fix: propagate the verified model digest from the manifest into persisted
+assessments and use one release identifier consistently.
+
+10. P2 — Form instructions force USD regardless of deployment currency
+Source: app/templates/app/assessment.html:58,60
+The income and loan instructions say "Gross yearly income in USD" and "Total
+amount requested in USD" unconditionally.
+Reproduction: set CURRENCY_CODE=MAD; both instructions still say USD, while
+other presentation functions use the configured currency.
+Impact: staff can enter amounts under incompatible units or income definitions.
+The input contract explicitly says currency and income definition need approval.
+Fix: render deployment-approved currency and income semantics consistently;
+use neutral wording when no currency has been configured.
+
+11. P2 — Successful analyst/legal login leads to a forbidden page
+Sources: aegis_credit/settings.py:409
+         app/views.py:205
+LOGIN_REDIRECT_URL points to overview, which requires reviewer access.
+Reproduction: an Analyst signs in successfully without a next URL, receives
+302 /overview/, then 403. Legal Officers have the same route restriction.
+Impact: authorized users appear unable to enter the application after login.
+Fix: choose a landing page appropriate to the user's permitted workflows.
+
+12. P2 — Monitoring freshness ignores the age of the observed cohort
+Source: app/views.py:1005,1012
+Freshness compares created_at with the current time, without checking as_of_date
+or window_end. Recomputing an old observation window can make it appear current.
+Reproduction: a newly saved report whose as-of/window-end date is one year old
+renders the green "within its configured freshness window" banner.
+Impact: recent computation can be confused with current portfolio evidence.
+Fix: show report-generation age and observation-window age separately, apply an
+approved cohort freshness rule, and flag missing evidence for the active release.
+
+13. P2 — Malformed JSON encoding raises an unhandled server error
+Source: app/scoring_api.py:61
+json.loads(request.body) can raise UnicodeDecodeError, but the endpoint catches
+only JSONDecodeError.
+Reproduction: send authenticated application/json with body byte FF. The
+endpoint raises UnicodeDecodeError instead of returning its documented 400.
+Impact: malformed client input produces a server error and unnecessary error logs.
+Fix: catch encoding failures at the HTTP boundary and return a controlled 400.
+
+14. P2 — OpenAPI schemas reject real endpoint responses
+Sources: app/services.py:1125,1148
+         app/views.py:138
+         app/scoring_api.py:72
+ScoreResult declares additionalProperties=false but omits deployment_stage,
+which the endpoint always returns. Error.fields is declared an object, whereas
+unknown-field errors return a list under fields.
+Reproduction: compare a real successful response with the published schema;
+deployment_stage is an undeclared extra property.
+Impact: strict response validators and generated clients cannot reliably consume
+the API according to its published contract.
+Fix: align success/error schemas and payloads, and validate real responses against
+the OpenAPI document in a contract test.
+
+15. P2 — No-feasible-capacity scenarios silently receive a recommendation
+Source: app/services.py:1007,1012
+If every threshold exceeds review_capacity, the function replaces the empty
+feasible set with all thresholds and chooses one as recommended.
+Reproduction fixture: take the checked-in threshold rows <=0.20 and capacity=1;
+the recommendation routes 237 applications, within_review_capacity=false.
+This edge case is latent for an alternative candidate table/release; the full
+current demo table includes a zero-review option.
+Impact: an impossible operational scenario is presented as a recommendation.
+Fix: return an explicit no-feasible-policy state, capacity shortfall, and no
+actionable recommendation when constraints cannot be satisfied.
+
+16. P2 — Concurrent scenario saves can fail with an unhandled uniqueness error
+Sources: app/views.py:1145,1149
+         app/models.py:513
+Version assignment reads the latest version then inserts latest+1 without
+serialization or conflict retry. Two simultaneous saves with the same name can
+both choose the same next version. The unique constraint rejects one insert,
+and the view does not handle that IntegrityError.
+Impact: an ordinary concurrent staff action returns 500 and loses one submission.
+Evidence: source-level race analysis; not exercised against PostgreSQL locally.
+Fix: allocate versions under a stable per-scenario lock or retry the conflicting
+insert atomically, including event creation in the same transaction.
+
+LOWER PRIORITY FINDINGS
+
+17. P3 — Notebook contains stale metrics and a broken artifact-build fallback
+Source: notebooks/bank.ipynb:2056,2416
+The fallback calls train_and_save(quick=True) without demo=True or release=True.
+That now raises "Choose exactly one artifact mode" if the bundled model is absent.
+The final narrative still publishes ROC-AUC 0.881 and threshold 0.21, while the
+current demo artifacts report ROC-AUC about 0.691 and threshold 0.15. Saved outputs
+also describe the previous 32,581-row dataset instead of the current 6,000 rows.
+Fix: update the fallback, clear obsolete outputs, and derive the final narrative
+from current reports with an explicit synthetic-demo qualification.
+
+18. P3 — --require-clean is accepted but ignored
+Source: src/train_model.py:685,703,1101
+The argument is forwarded but never read. Only release=True triggers the clean
+worktree check.
+Reproduction: require_clean=True, demo=True, git_is_dirty=True still reaches
+training-data loading.
+Fix: enforce the flag for every supported mode or remove the option and document
+that clean-worktree enforcement belongs exclusively to signed releases.
+
+19. P3 — Legal Officers see monitoring actions that always return 403
+Sources: app/templates/app/monitoring.html:76
+         app/views.py:1059
+The template includes Legal Officers in its follow-up form condition, but the
+POST endpoint permits only Reviewers/Administrators.
+Reproduction: a Legal Officer sees "Record monitoring follow-up"; submitting it
+returns 403.
+Fix: keep the documented legal monitoring access read-only and hide these controls
+using the same permission decision as the endpoint.
+
+20. P3 — Monitoring model-version selector contains duplicates
+Sources: app/views.py:1049
+         app/models.py:60
+values_list(...).distinct() retains PredictionAudit's default created_at ordering.
+The ordered timestamp participates in distinct selection, leaving repeated
+model-version values when audit times differ.
+Reproduction: three audit records for 2.2.0 produce the list
+['2.2.0', '2.2.0', '2.2.0'].
+Fix: clear ordering before distinct, or explicitly order by model_version.
+
+OTHER PROJECT PROBLEMS AND LIMITATIONS
+
+- Production model readiness is an explicitly documented open gate. The bundled
+  2.2.0 model and 6,000-row dataset are synthetic and unapproved; the current
+  production configuration intentionally rejects them. That refusal is correct,
+  not an application bug. Representative data, validation and organizational
+  approvals remain necessary project work.
+- views.py and services.py each contain well over a thousand lines and mix many
+  domains. Release verification and outcome validation have parallel
+  implementations that already diverge. Extract shared contracts and smaller
+  domain services as fixes are made.
+- XLSX parsing loads the entire sheet before enforcing MAX_BATCH_ROWS, unlike the
+  bounded CSV reader. Archive limits help, but row-bounded parsing is still needed
+  to reduce worker memory/latency risk. An out-of-memory failure was not reproduced.
+- Current tests emphasize fresh databases, individual workflow examples and
+  mocked subprocesses. Important missing coverage includes populated upgrades,
+  deletion followed by retry, mid-batch cancellation, currency changes, role-aware
+  login, strict API contract validation, real container startup and restore drills.
+- Financial policy assumptions, protected-class review, enterprise identity and
+  independent validation are documented unfinished organizational controls. This
+  audit does not supply those approvals or establish real lending performance.
+
+RECOMMENDED FIX ORDER
+
+1. Close deletion/resurrection, historical migration and Docker startup blockers.
+2. Repair outcome validation, identifier preservation and batch terminal results.
+3. Align API replay/contract behavior and artifact/model identity.
+4. Correct login, currency, monitoring freshness and policy-scenario edge cases.
+5. Repair notebook/UI/CLI inconsistencies and add focused regression coverage.
+
+REPRODUCTION MATERIAL
+
+The original failures were reproduced using isolated in-memory databases and
+synthetic inputs. Maintained regression tests now cover the corrected workflows
+in app/test_audit_regressions.py, including a populated historical migration
+round trip. Run the full suite with `python manage.py test` after loading the
+documented development environment.

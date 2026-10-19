@@ -47,6 +47,22 @@ both together with the training command; do not bypass the check.
 - Inspect with `docker compose logs web database`.
 - If port 8000 is occupied, change the host-side port in `docker-compose.yml`.
 
+PostgreSQL 18 stores data under `/var/lib/postgresql/18/docker`; the Compose
+volume must mount `/var/lib/postgresql`. An existing volume using the older
+`/var/lib/postgresql/data` layout needs an explicit migration. Preserve it, take
+and verify a logical backup with a compatible PostgreSQL client, and restore into
+a fresh PostgreSQL 18 volume. Verify the restored cases before retiring the old
+volume. Changing the mount path alone does not move or upgrade existing data.
+
+## Updating an existing installation
+
+After updating the source, run `python run.py manage migrate --no-input` for a
+native local installation, or the normal supervised migration step in a shared
+deployment. Migration 0012 adds outcome integrity constraints and scenario
+version allocation. Existing invalid outcome records must be reviewed and
+corrected under the organization's data-correction process before those
+constraints can be installed; the migration does not rewrite historical outcomes.
+
 ## Reset local demonstration data
 
 Native SQLite:

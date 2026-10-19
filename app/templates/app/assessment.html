@@ -55,9 +55,9 @@
                             {% elif field.name == "person_age" %}
                                 <span class="field-hint" id="{{ field.id_for_label }}_hint">Used for plausibility checks only. Age is excluded from the model score and is not retained in the case record.</span>
                             {% elif field.name == "person_income" %}
-                                <span class="field-hint" id="{{ field.id_for_label }}_hint">Gross yearly income in USD.</span>
+                                <span class="field-hint" id="{{ field.id_for_label }}_hint">Annual income in {% if currency_code %}{{ currency_code }}{% else %}the deployment's approved monetary units{% endif %}, using its approved income definition.</span>
                             {% elif field.name == "loan_amnt" %}
-                                <span class="field-hint" id="{{ field.id_for_label }}_hint">Total amount requested in USD.</span>
+                                <span class="field-hint" id="{{ field.id_for_label }}_hint">Total amount requested in {% if currency_code %}{{ currency_code }}{% else %}the same approved monetary units as income{% endif %}.</span>
                             {% elif field.name == "person_emp_length" %}
                                 <span class="field-hint" id="{{ field.id_for_label }}_hint">Use 0 if the applicant has less than one year.</span>
                             {% elif field.name == "cb_person_cred_hist_length" %}

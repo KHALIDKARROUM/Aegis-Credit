@@ -278,6 +278,7 @@ class ProductShellTemplateTests(TestCase):
             {
                 "active_page": "monitoring",
                 "product_role": "reviewer",
+                "can_acknowledge_monitoring": True,
                 "total_scores": 1,
                 "open_cases": 1,
                 "reviewed_cases": 0,

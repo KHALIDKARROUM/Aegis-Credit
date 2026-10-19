@@ -6,6 +6,7 @@ from . import views
 
 
 urlpatterns = [
+    path("accounts/landing/", views.login_landing, name="login-landing"),
     path("healthz/", views.health, name="health"),
     path("readyz/", views.readiness, name="readiness"),
     path("api/v1/score/", views.score_api, name="score-api"),

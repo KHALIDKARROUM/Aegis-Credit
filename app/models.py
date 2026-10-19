@@ -5,7 +5,9 @@ from pathlib import Path
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.core.validators import MinValueValidator
 from django.db import models
+from django.utils import timezone
 
 from .fields import EncryptedBinaryField, EncryptedJSONField, EncryptedTextField
 
@@ -392,8 +394,14 @@ class CaseOutcome(ImmutableEventModel):
     outcome_date = models.DateField()
     performance_window_end = models.DateField()
     as_of_date = models.DateField()
-    exposure_at_default = models.DecimalField(max_digits=14, decimal_places=2, blank=True, null=True)
-    loss_amount = models.DecimalField(max_digits=14, decimal_places=2, blank=True, null=True)
+    exposure_at_default = models.DecimalField(
+        max_digits=14, decimal_places=2, blank=True, null=True,
+        validators=[MinValueValidator(0)],
+    )
+    loss_amount = models.DecimalField(
+        max_digits=14, decimal_places=2, blank=True, null=True,
+        validators=[MinValueValidator(0)],
+    )
     source = models.CharField(max_length=80)
     source_reference = models.CharField(max_length=120, blank=True)
     notes = EncryptedTextField(blank=True)
@@ -401,6 +409,43 @@ class CaseOutcome(ImmutableEventModel):
     class Meta:
         ordering = ["-recorded_at"]
         indexes = [models.Index(fields=["outcome", "outcome_date"])]
+        constraints = [
+            models.CheckConstraint(condition=models.Q(exposure_at_default__gte=0), name="outcome_exposure_nonnegative"),
+            models.CheckConstraint(condition=models.Q(loss_amount__gte=0), name="outcome_loss_nonnegative"),
+            models.CheckConstraint(condition=models.Q(loss_amount__lte=models.F("exposure_at_default")), name="outcome_loss_within_exposure"),
+            models.CheckConstraint(condition=models.Q(outcome_date__lte=models.F("as_of_date")), name="outcome_date_before_asof"),
+            models.CheckConstraint(
+                condition=~models.Q(outcome="performing") | models.Q(performance_window_end__lte=models.F("as_of_date")),
+                name="performing_outcome_mature",
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        errors = {}
+        today = timezone.localdate()
+        if self.as_of_date and self.as_of_date > today:
+            errors["as_of_date"] = "The as-of date cannot be in the future."
+        if self.outcome_date and self.as_of_date and self.outcome_date > self.as_of_date:
+            errors["outcome_date"] = "Outcome date cannot be later than the as-of date."
+        if (
+            self.outcome == self.Outcome.PERFORMING
+            and self.performance_window_end and self.as_of_date
+            and self.performance_window_end > self.as_of_date
+        ):
+            errors["performance_window_end"] = "A performing outcome requires a mature performance window."
+        if (
+            self.loss_amount is not None and self.exposure_at_default is not None
+            and self.loss_amount > self.exposure_at_default
+        ):
+            errors["loss_amount"] = "Loss amount cannot exceed exposure at default."
+        if errors:
+            raise ValidationError(errors)
+
+    def save(self, *args, **kwargs):
+        if self._state.adding:
+            self.full_clean()
+        return super().save(*args, **kwargs)
 
 
 class DataDeletionReceipt(ImmutableEventModel):
@@ -462,6 +507,13 @@ class MonitoringAcknowledgement(ImmutableEventModel):
 
     class Meta:
         ordering = ["-created_at"]
+
+
+class PolicyScenarioSequence(models.Model):
+    """A stable row lock for version allocation, including the first draft."""
+
+    name = models.CharField(max_length=120, unique=True)
+    last_version = models.PositiveIntegerField(default=0)
 
 
 class PolicyScenario(models.Model):

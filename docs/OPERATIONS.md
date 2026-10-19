@@ -104,13 +104,20 @@ identity-verification outcome, scope, operator, and completion time in the
 organization's privacy register, then run a dry run followed by deletion:
 
 ```bash
-python manage.py delete_subject_data --applicant-reference SUBJECT-123
-python manage.py delete_subject_data --applicant-reference SUBJECT-123 --confirm
+python manage.py delete_subject_data --applicant-reference SUBJECT-123 --requested-by privacy-office
+python manage.py delete_subject_data --applicant-reference SUBJECT-123 --requested-by privacy-office --confirm
 ```
 
 Legal holds override routine deletion until formally released. The command
-deletes matching cases, their prediction audits, and batch records containing
-the reference; backup copies are handled under the documented backup lifecycle.
+deletes matching cases and their prediction audits, redacts matching batch rows,
+and removes the subject's original values from retained queued/failed uploads.
+Other applicants retain their row positions and can still be processed. Redacted
+rows remain excluded from retries, and in-flight workers lose their old lease
+before they can persist another row. Legacy upload files are replaced by sanitized
+encrypted database payloads and removed after commit. An unreadable retained
+upload blocks the whole deletion atomically: resolve that upload first so the
+command can verify that no source copy is missed. Backup copies are handled under
+the documented backup lifecycle.
 Sensitive case/batch reads, exports, creation, and review changes are recorded
 in `SensitiveDataAccessLog` without putting applicant values in the audit log.
 
@@ -126,6 +133,11 @@ recovers an interrupted job after `BATCH_LEASE_SECONDS` (default 300 seconds)
 and stops retrying after `BATCH_MAX_ATTEMPTS` (default 3). Alert on failed jobs
 and repeated lease recovery; do not raise the attempt cap without investigating
 the underlying parsing, model, database, or capacity failure.
+
+Monitoring freshness covers both report generation and the observation window:
+a recently recomputed report for an old window remains stale. The monitoring
+page displays the generation timestamp, observation-window end, and as-of date.
+Future as-of dates are rejected by `record_monitoring_run`.
 
 ## Scoring API credential rotation
 

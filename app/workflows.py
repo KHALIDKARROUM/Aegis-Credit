@@ -8,10 +8,14 @@ from typing import Any
 
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Max
 from django.utils import timezone
 
 from . import services
-from .models import AssessmentCase, BatchAssessment, PredictionAudit
+from .models import (
+    AssessmentCase, BatchAssessment, PolicyScenario, PolicyScenarioEvent,
+    PolicyScenarioSequence, PredictionAudit,
+)
 
 
 class IdempotencyConflict(RuntimeError):
@@ -32,6 +36,24 @@ def model_release_id(bundle: dict[str, Any]) -> str:
         or bundle.get("git_commit")
         or ""
     )[:96]
+
+
+@transaction.atomic
+def create_policy_scenario(*, name, actor, assumptions, results, model_version):
+    sequence, _ = PolicyScenarioSequence.objects.select_for_update().get_or_create(name=name)
+    # Include pre-existing drafts when allocating the first sequence value.
+    latest = PolicyScenario.objects.filter(name=name).aggregate(value=Max("version"))["value"] or 0
+    sequence.last_version = max(sequence.last_version, latest) + 1
+    sequence.save(update_fields=["last_version"])
+    scenario = PolicyScenario.objects.create(
+        name=name, version=sequence.last_version, created_by=actor,
+        assumptions=assumptions, results=results, model_version=model_version,
+    )
+    PolicyScenarioEvent.objects.create(
+        scenario=scenario, actor=actor, action=PolicyScenarioEvent.Action.CREATED,
+        reason="Draft scenario saved for independent review.",
+    )
+    return scenario
 
 
 @transaction.atomic

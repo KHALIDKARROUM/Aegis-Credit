@@ -53,7 +53,7 @@ from .models import (
     PolicyScenarioEvent,
     PredictionAudit,
 )
-from .workflows import IdempotencyConflict, persist_assessment
+from .workflows import IdempotencyConflict, create_policy_scenario, persist_assessment
 
 
 LOGGER = logging.getLogger(__name__)
@@ -69,6 +69,20 @@ PAGES = [
     {"key": "reports", "label": "Reports", "url_name": "reports"},
     {"key": "api", "label": "API", "url_name": "api-docs"},
 ]
+
+
+def login_landing(request: HttpRequest) -> HttpResponse:
+    role = user_role(request.user)
+    if role in {"reviewer", "admin"}:
+        return redirect("overview")
+    if role == "legal":
+        return redirect("case-list")
+    if role in {"analyst", "local"}:
+        return redirect("assessment")
+    if not request.user.is_authenticated:
+        from django.contrib.auth.views import redirect_to_login
+        return redirect_to_login(request.get_full_path())
+    return render(request, "403.html", status=403)
 
 
 def base_context(active_page: str) -> tuple[dict[str, object], dict[str, object] | None]:
@@ -1009,17 +1023,21 @@ def monitoring(request: HttpRequest) -> HttpResponse:
         drift_rows = latest_run.metrics.get("drift_rows", [])
         drift = __import__("pandas").DataFrame(drift_rows)
         freshness_hours = getattr(settings, "MONITORING_FRESHNESS_HOURS", 24)
-        stale = latest_run.created_at < timezone.now() - timedelta(hours=freshness_hours)
+        freshness_cutoff = timezone.now() - timedelta(hours=freshness_hours)
+        cohort_cutoff = freshness_cutoff.date()
+        cohort_stale = min(latest_run.window_end, latest_run.as_of_date) < cohort_cutoff
+        stale = latest_run.created_at < freshness_cutoff or cohort_stale
         monitoring_status = "stale" if stale else "fresh"
         monitoring_message = (
             f"Owned by {latest_run.owner}; window {latest_run.window_start} to "
             f"{latest_run.window_end}."
+            + (" The observation window is older than the configured freshness limit." if cohort_stale else "")
         )
     else:
         drift = __import__("pandas").DataFrame()
         monitoring_status = "missing"
         monitoring_message = "No traceable monitoring run has been recorded."
-    outcomes = CaseOutcome.objects.select_related("case")
+    outcomes = CaseOutcome.objects.filter(as_of_date__lte=timezone.localdate()).select_related("case")
     if selected_model:
         outcomes = outcomes.filter(case__model_version=selected_model)
     performance = services.outcome_performance_table(outcomes)
@@ -1042,11 +1060,14 @@ def monitoring(request: HttpRequest) -> HttpResponse:
         "latest_monitoring_run": latest_run,
         "monitoring_status": monitoring_status,
         "monitoring_message": monitoring_message,
+        "can_acknowledge_monitoring": user_role(request.user) in {"reviewer", "admin", "local"},
         "drift_generated_at": latest_run.created_at if latest_run else None,
+        "drift_window_end": latest_run.window_end if latest_run else None,
+        "drift_as_of_date": latest_run.as_of_date if latest_run else None,
         "drift_model_version": latest_run.model_version if latest_run else None,
         "drift_sample_size": latest_run.sample_size if latest_run else None,
         "drift_alert_count": len(latest_run.alerts) if latest_run else None,
-        "model_versions": PredictionAudit.objects.values_list("model_version", flat=True).distinct(),
+        "model_versions": PredictionAudit.objects.order_by("model_version").values_list("model_version", flat=True).distinct(),
         "selected_model": selected_model,
         "monitoring_acknowledgements": (
             latest_run.acknowledgements.select_related("actor")[:20] if latest_run else []
@@ -1142,14 +1163,9 @@ def business_policy(request: HttpRequest) -> HttpResponse:
         if not name:
             form.add_error("scenario_name", "Give the scenario a name before saving it.")
         else:
-            latest_version = (
-                PolicyScenario.objects.filter(name=name).order_by("-version").values_list("version", flat=True).first()
-                or 0
-            )
-            scenario = PolicyScenario.objects.create(
+            scenario = create_policy_scenario(
                 name=name,
-                version=latest_version + 1,
-                created_by=_actor(request),
+                actor=_actor(request),
                 assumptions=economics.get("assumptions", {}),
                 results={
                     "recommended": recommended,
@@ -1158,19 +1174,15 @@ def business_policy(request: HttpRequest) -> HttpResponse:
                 },
                 model_version=str(dashboard["bundle"].get("model_version", "legacy")),
             )
-            PolicyScenarioEvent.objects.create(
-                scenario=scenario,
-                actor=_actor(request),
-                action=PolicyScenarioEvent.Action.CREATED,
-                reason="Draft scenario saved for independent review.",
-            )
-            messages.success(request, f"Saved scenario {name} v{latest_version + 1} as a draft.")
+            messages.success(request, f"Saved scenario {name} v{scenario.version} as a draft.")
             return redirect("business-policy")
     context.update(
         {
             "economics_form": form,
             "recommended": recommended,
             "recommended_display": recommended_display,
+            "no_feasible_policy": form.is_valid() and economics.get("feasible") is False,
+            "capacity_shortfall": economics.get("capacity_shortfall", 0),
             "economics_table": services.dataframe_table(table, digits=2, max_rows=81),
             "model_threshold": dashboard["threshold"],
             "policy_scenarios": PolicyScenario.objects.select_related(

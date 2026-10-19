@@ -700,9 +700,9 @@ def train_and_save(
         raise RuntimeError(
             "Quick training is for local experimentation and cannot produce a release artifact."
         )
-    if release and git_is_dirty() is not False:
+    if (release or require_clean) and git_is_dirty() is not False:
         raise RuntimeError(
-            "Refusing to produce a release artifact from a dirty Git worktree."
+            "A clean Git worktree is required for this artifact build."
         )
     if release and os.getenv("DATA_PROVENANCE_VERIFIED", "").lower() not in {"1", "true", "yes"}:
         raise RuntimeError("Refusing to train a release from data without verified provenance approval.")

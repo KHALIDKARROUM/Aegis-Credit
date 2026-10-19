@@ -60,8 +60,8 @@ class Command(BaseCommand):
                 continue
             seen_cases.add(case_id)
             try:
-                case = AssessmentCase.objects.get(id=case_id)
-            except (AssessmentCase.DoesNotExist, ValueError):
+                case = AssessmentCase.objects.select_for_update().get(id=case_id)
+            except (AssessmentCase.DoesNotExist, ValueError, ValidationError):
                 errors.append(f"row {row_number}: unknown case_id")
                 continue
             if CaseOutcome.objects.filter(case=case).exists():
@@ -84,14 +84,6 @@ class Command(BaseCommand):
                     notes=str(row.get("notes", "")).strip(),
                 )
                 outcome.full_clean()
-                if (
-                    outcome.outcome == CaseOutcome.Outcome.PERFORMING
-                    and outcome.performance_window_end > outcome.as_of_date
-                ):
-                    raise ValidationError("performing label has not reached maturity")
-                if outcome.loss_amount is not None and outcome.exposure_at_default is not None:
-                    if outcome.loss_amount > outcome.exposure_at_default:
-                        raise ValidationError("loss exceeds exposure")
             except (ValidationError, InvalidOperation, ValueError) as exc:
                 errors.append(f"row {row_number}: {exc}")
                 continue

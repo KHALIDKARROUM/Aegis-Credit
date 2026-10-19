@@ -16,6 +16,8 @@ from django.utils.crypto import constant_time_compare
 
 from . import services
 from .forms import ApplicantAssessmentForm
+from .access import record_sensitive_access
+from .models import AssessmentCase
 from .workflows import IdempotencyConflict
 
 
@@ -60,7 +62,7 @@ def score(request: HttpRequest) -> JsonResponse:
 
     try:
         payload = json.loads(request.body or b"{}")
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, UnicodeDecodeError):
         return JsonResponse({"error": "Request body must be valid JSON."}, status=400)
     if not isinstance(payload, dict):
         return JsonResponse({"error": "Request body must be a JSON object."}, status=400)
@@ -83,6 +85,39 @@ def score(request: HttpRequest) -> JsonResponse:
             )
     else:
         request_id = uuid.uuid4()
+
+    # Replays use the persisted request identity and response, even if the
+    # current model is unavailable or no longer supports the original category.
+    existing = AssessmentCase.objects.filter(
+        idempotency_namespace=f"api:{client_id}", request_id=request_id,
+    ).first()
+    if existing is not None:
+        options = {
+            field: list({str(existing.application_data.get(field, "")), str(payload.get(field, ""))})
+            for field in ("person_home_ownership", "loan_intent", "cb_person_default_on_file")
+        }
+        replay_bundle = {
+            "features": services.FEATURES,
+            "feature_reference": {
+                "categorical_options": options, "numeric_medians": {}, "categorical_modes": {},
+            },
+        }
+        replay_form = ApplicantAssessmentForm(payload, bundle=replay_bundle)
+        if not replay_form.is_valid():
+            return JsonResponse({"error": "Validation failed.", "fields": replay_form.errors.get_json_data()}, status=400)
+        _, application = services.application_from_cleaned_data(replay_bundle, replay_form.cleaned_data)
+        digests = services.request_digests({
+            "application": application,
+            "applicant_reference": replay_form.cleaned_data.get("applicant_reference", ""),
+        })
+        if existing.request_digest not in digests:
+            return JsonResponse({"error": "The idempotency key was already used with different application data."}, status=409)
+        from .views import _case_payload
+
+        record_sensitive_access(request, "case_replayed", existing)
+        response = JsonResponse({**_case_payload(existing), "api_client_id": client_id})
+        response["Idempotent-Replay"] = "true"
+        return response
 
     try:
         bundle = services.load_model_bundle()

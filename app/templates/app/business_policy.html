@@ -55,6 +55,9 @@
             <h2>Threshold {{ recommended_display.threshold }}</h2>
             <p>Estimated portfolio cost: {{ recommended_display.estimated_total_cost }}</p>
             <p>Review rate: {{ recommended_display.review_rate }} · Recall: {{ recommended_display.recall }}</p>
+        {% elif no_feasible_policy %}
+            <h2>No threshold fits review capacity</h2>
+            <p>The lowest-volume option exceeds capacity by {{ capacity_shortfall }} applications. Increase capacity or revise the approved policy assumptions before choosing a threshold.</p>
         {% else %}
             <h2>Enter assumptions</h2>
             <p>The saved model threshold remains {{ model_threshold|floatformat:2 }} until an approved policy change is retrained and versioned.</p>

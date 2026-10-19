@@ -318,26 +318,6 @@ class CaseOutcomeForm(forms.ModelForm):
         for field in self.fields.values():
             field.widget.attrs["class"] = "form-control"
 
-    def clean(self) -> dict[str, Any]:
-        cleaned = super().clean()
-        outcome_date = cleaned.get("outcome_date")
-        window_end = cleaned.get("performance_window_end")
-        as_of = cleaned.get("as_of_date")
-        outcome = cleaned.get("outcome")
-        if outcome_date and as_of and outcome_date > as_of:
-            self.add_error("outcome_date", "Outcome date cannot be later than the as-of date.")
-        if window_end and as_of and outcome == CaseOutcome.Outcome.PERFORMING and window_end > as_of:
-            self.add_error(
-                "as_of_date",
-                "A performing outcome cannot be recorded before its performance window matures.",
-            )
-        loss = cleaned.get("loss_amount")
-        exposure = cleaned.get("exposure_at_default")
-        if loss is not None and exposure is not None and loss > exposure:
-            self.add_error("loss_amount", "Loss amount cannot exceed exposure at default.")
-        return cleaned
-
-
 class BatchUploadForm(forms.Form):
     file = forms.FileField(
         label="Applicant file",

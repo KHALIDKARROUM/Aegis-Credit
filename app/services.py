@@ -203,6 +203,7 @@ def load_model_bundle() -> dict[str, Any]:
                 "Bundled model is not the approved synthetic demonstration artifact."
             )
         _verify_feature_contract(manifest, bundle)
+        bundle["model_sha256"] = expected_hash
         return bundle
 
     _verify_release_manifest(manifest)
@@ -223,6 +224,7 @@ def load_model_bundle() -> dict[str, Any]:
                 f"Model bundle {field} does not match its signed release manifest."
             )
     _verify_feature_contract(manifest, bundle)
+    bundle["model_sha256"] = expected_hash
     return bundle
 
 
@@ -549,13 +551,9 @@ def dashboard_data() -> dict[str, Any]:
         },
     )
 
-    if comparison.empty:
-        best_model = "Random Forest"
-        best_f1 = 0.0
-    else:
-        best = comparison.sort_values("f1_score", ascending=False).iloc[0]
-        best_model = str(best["model"])
-        best_f1 = float(best["f1_score"])
+    best_model = str(bundle.get("model_name", "Unavailable"))
+    champion_rows = comparison[comparison["model"].eq(best_model)] if "model" in comparison else pd.DataFrame()
+    best_f1 = float(champion_rows.iloc[0]["f1_score"]) if not champion_rows.empty else 0.0
 
     return {
         "bundle": bundle,
@@ -875,14 +873,22 @@ def api_rate_limit_exceeded(identifier: str) -> bool:
 def read_batch_upload(upload: Any) -> pd.DataFrame:
     suffix = Path(upload.name).suffix.lower()
     if suffix == ".csv":
-        frame = pd.read_csv(upload, nrows=settings.MAX_BATCH_ROWS + 1)
+        frame = pd.read_csv(
+            upload, nrows=settings.MAX_BATCH_ROWS + 1,
+            dtype=str, keep_default_na=False,
+        )
     elif suffix == ".xlsx":
         _validate_xlsx_archive(upload)
-        frame = pd.read_excel(upload, engine="openpyxl")
+        frame = pd.read_excel(
+            upload, engine="openpyxl", nrows=settings.MAX_BATCH_ROWS + 1,
+            dtype=str, keep_default_na=False,
+        )
     else:
         raise ValueError("Unsupported file type.")
 
     frame.columns = [str(column).strip() for column in frame.columns]
+    if frame.columns.duplicated().any():
+        raise ValueError("The batch contains duplicate column names after trimming whitespace.")
     missing = sorted(set(BATCH_INPUT_COLUMNS) - set(frame.columns))
     unknown = sorted(set(frame.columns) - set(BATCH_INPUT_COLUMNS))
     if missing:
@@ -1009,8 +1015,7 @@ def business_economics(
     else:
         working["within_review_capacity"] = True
         eligible = working
-    if eligible.empty:
-        eligible = working
+    feasible = not eligible.empty
     recommended = (
         eligible.sort_values(
             ["estimated_total_cost", "recall", "precision"],
@@ -1018,10 +1023,15 @@ def business_economics(
         )
         .iloc[0]
         .to_dict()
-    )
+    ) if feasible else {}
     return {
         "table": working,
         "recommended": recommended,
+        "feasible": feasible,
+        "capacity_shortfall": (
+            max(0, int(working["flagged_applications"].min()) - review_capacity)
+            if review_capacity is not None else 0
+        ),
         "assumptions": {
             "average_exposure": average_exposure,
             "loss_given_default": loss_given_default,
@@ -1128,7 +1138,7 @@ def openapi_schema() -> dict[str, Any]:
                     "required": [
                         "case_id", "model_version", "probability", "risk_category",
                         "screening_result", "recommended_next_step", "threshold", "warnings",
-                        "api_client_id",
+                        "api_client_id", "deployment_stage",
                     ],
                     "properties": {
                         "case_id": {"type": "string", "format": "uuid"},
@@ -1139,6 +1149,10 @@ def openapi_schema() -> dict[str, Any]:
                         "recommended_next_step": {"type": "string"},
                         "threshold": {"type": "number", "minimum": 0, "maximum": 1},
                         "warnings": {"type": "array", "items": {"type": "string"}},
+                        "deployment_stage": {
+                            "type": "string",
+                            "enum": ["local_demo", "approved", "unclassified"],
+                        },
                         "api_client_id": {
                             "type": "string",
                             "description": "Configured calling-system identifier; never a secret.",
@@ -1150,7 +1164,10 @@ def openapi_schema() -> dict[str, Any]:
                     "required": ["error"],
                     "properties": {
                         "error": {"type": "string"},
-                        "fields": {"type": "object", "additionalProperties": True},
+                        "fields": {"oneOf": [
+                            {"type": "object", "additionalProperties": True},
+                            {"type": "array", "items": {"type": "string"}},
+                        ]},
                     },
                 },
             },

@@ -10,7 +10,7 @@
         <p>{{ batch.get_status_display }} · {{ batch.valid_rows }} scored · {{ batch.invalid_rows }} invalid</p>
     </div>
     <div class="page-actions">
-        {% if batch.status == "complete" %}<a class="secondary-button" href="{% url 'batch-results' batch.id %}">Download results</a>{% elif batch.status == "failed" and batch_can_download %}<a class="secondary-button" href="{% url 'batch-results' batch.id %}">Download partial results</a>{% endif %}
+        {% if batch.status == "complete" %}<a class="secondary-button" href="{% url 'batch-results' batch.id %}">Download results</a>{% elif batch_can_download %}{% if batch.status == "failed" or batch.status == "cancelled" %}<a class="secondary-button" href="{% url 'batch-results' batch.id %}">Download partial results</a>{% endif %}{% endif %}
         {% if batch.status == "pending" or batch.status == "processing" %}{% if batch.cancel_requested %}<span class="status-pill warning">Cancel requested</span>{% else %}<form method="post" action="{% url 'batch-cancel' batch.id %}">{% csrf_token %}<button class="text-button" type="submit">Cancel batch</button></form>{% endif %}{% endif %}
         {% if batch.status == "failed" %}<form method="post" action="{% url 'batch-retry' batch.id %}">{% csrf_token %}<button class="secondary-button" type="submit">Retry failed batch</button></form>{% endif %}
         <a class="text-button" href="{% url 'batch-upload' %}">Load another file</a>

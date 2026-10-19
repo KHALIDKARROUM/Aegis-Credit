@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased — 2026-10-19
+
+- prevent batch retries and stale workers from restoring erased applicant data;
+- repair encryption upgrades for populated databases and add outcome integrity guards;
+- preserve CSV/Excel references, bound Excel parsing, and retain partial batch exports;
+- serve saved API replays during model outages and align OpenAPI response schemas;
+- use the deployed model identity and verified artifact digest consistently;
+- correct currency guidance, role landing pages, monitoring freshness and controls;
+- serialize policy-scenario versions and report infeasible review capacity;
+- repair PostgreSQL 18 storage configuration and add container persistence checks;
+- refresh the demonstration notebook and enforce the clean-worktree training flag;
+- add regression coverage for the audited failures, including PostgreSQL concurrency tests.
+
 ## 2.1.0 — 2026-06-26
 
 - added blank-by-default assessment inputs and an explicit demo-data action;

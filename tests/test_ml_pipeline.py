@@ -378,6 +378,13 @@ class ReleaseArtifactTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "exactly one artifact mode"):
             train_and_save(release=False, demo=False)
 
+    @patch("src.train_model.git_is_dirty", return_value=True)
+    @patch("src.train_model.load_credit_data")
+    def test_require_clean_rejects_dirty_demo_before_loading_data(self, load_data, _dirty) -> None:
+        with self.assertRaisesRegex(RuntimeError, "clean Git worktree"):
+            train_and_save(quick=True, demo=True, require_clean=True)
+        load_data.assert_not_called()
+
 
 class CurrentArtifactContractTests(unittest.TestCase):
     def test_checked_in_demo_manifest_declares_the_current_contract(self) -> None:

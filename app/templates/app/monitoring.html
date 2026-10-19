@@ -56,6 +56,8 @@
 {% if drift_generated_at or drift_model_version or drift_sample_size != None %}
 <dl class="provenance-strip" aria-label="Monitoring report provenance">
     {% if drift_generated_at %}<div><dt>Generated</dt><dd>{{ drift_generated_at }}</dd></div>{% endif %}
+    {% if drift_window_end %}<div><dt>Observation window ends</dt><dd>{{ drift_window_end }}</dd></div>{% endif %}
+    {% if drift_as_of_date %}<div><dt>Evidence as of</dt><dd>{{ drift_as_of_date }}</dd></div>{% endif %}
     {% if drift_model_version %}<div><dt>Model version</dt><dd>{{ drift_model_version }}</dd></div>{% endif %}
     {% if drift_sample_size != None %}<div><dt>Incoming rows</dt><dd>{{ drift_sample_size }}</dd></div>{% endif %}
     {% if drift_alert_count != None %}<div><dt>Alerts</dt><dd>{{ drift_alert_count }}</dd></div>{% endif %}
@@ -73,7 +75,7 @@
 
 {% if latest_monitoring_run %}
 <section class="dashboard-grid split-wide monitoring-review-grid">
-    {% if product_role == "reviewer" or product_role == "legal" or product_role == "admin" or product_role == "local" %}
+    {% if can_acknowledge_monitoring %}
     <article class="panel data-panel">
         <div class="card-heading">
             <div>
